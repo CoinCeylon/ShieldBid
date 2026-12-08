@@ -65,7 +65,7 @@ const server=createServer(async(req,res)=>{
   if(req.method!=='GET')return json(res,405,{error:'Method not allowed.'});
   const target=resolve(dist,'.'+decodeURIComponent(path==='/'?'/index.html':path));
   if(!target.startsWith(dist+sep)||!existsSync(target)||!statSync(target).isFile())return json(res,404,{error:'Run npm run build first, or check the URL.'});
-  res.writeHead(200,{'Content-Type':types[extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
+  res.writeHead(200,{'Content-Type':types[extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
   createReadStream(target).pipe(res);
  }catch(error){json(res,error.status||400,{error:error instanceof Error?error.message:'Request failed.'});}
 });
