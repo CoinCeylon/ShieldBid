@@ -1,0 +1,102 @@
+pragma language_version 0.29;
+
+import CompactStandardLibrary;
+
+export sealed ledger issuer: Bytes<32>;
+export sealed ledger budget: Uint<64>;
+export sealed ledger deadline: Uint<64>;
+
+export ledger eligible: Map<Bytes<32>, Uint<64>>;
+export ledger commitments: Map<Bytes<32>, Bytes<32>>;
+export ledger confirmed: Map<Bytes<32>, Boolean>;
+export ledger registeredCount: Uint<64>;
+export ledger bidCount: Uint<64>;
+export ledger confirmationCount: Uint<64>;
+export ledger nominated: Boolean;
+export ledger candidate: Bytes<32>;
+export ledger candidateAmount: Uint<64>;
+export ledger finalized: Boolean;
+
+witness issuerSecret(): Bytes<32>;
+witness vendorSecret(): Bytes<32>;
+
+constructor(issuerHash: Bytes<32>, maxBudget: Uint<64>, closesAt: Uint<64>) {
+  assert(maxBudget > 0, "Budget must be positive");
+  assert(closesAt > 0, "Deadline must be positive");
+  issuer = disclose(issuerHash);
+  budget = disclose(maxBudget);
+  deadline = disclose(closesAt);
+}
+
+circuit authorizeIssuer(): [] {
+  assert(persistentHash<Bytes<32>>(issuerSecret()) == issuer, "Issuer authorization failed");
+}
+
+circuit derive(purpose: Bytes<32>, secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<3, Bytes<32>>>([purpose, kernel.self().bytes, secret]);
+}
+
+export circuit register(vendor: Bytes<32>): [] {
+  authorizeIssuer();
+  assert(blockTimeLt(deadline), "Registration closed");
+  const key = disclose(vendor);
+  assert(!eligible.member(key), "Vendor already registered");
+  assert(registeredCount < 1000, "Registration capacity reached");
+  registeredCount = (registeredCount + 1) as Uint<64>;
+  eligible.insert(key, registeredCount);
+}
+
+export circuit placeBid(amount: Uint<64>): [] {
+  assert(blockTimeLt(deadline), "Bidding closed");
+  assert(disclose(amount > 0), "Bid must be positive");
+  assert(disclose(amount <= budget), "Bid exceeds budget");
+  const secret = vendorSecret();
+  const key = disclose(derive(pad(32, "shieldbid:key"), secret));
+  assert(eligible.member(key), "Vendor not eligible");
+  assert(!commitments.member(key), "Bid already sealed");
+  const salt = derive(pad(32, "shieldbid:salt"), secret);
+  commitments.insert(key, persistentCommit<Uint<64>>(amount, salt));
+  bidCount = (bidCount + 1) as Uint<64>;
+}
+
+export circuit nominate(vendor: Bytes<32>, amount: Uint<64>): [] {
+  authorizeIssuer();
+  assert(blockTimeGte(deadline), "Bidding still open");
+  assert(!nominated && !finalized, "Candidate already nominated");
+  const key = disclose(vendor);
+  assert(commitments.member(key), "Candidate has no bid");
+  assert(disclose(amount > 0), "Award must be positive");
+  assert(disclose(amount <= budget), "Award exceeds budget");
+  candidate = key;
+  candidateAmount = disclose(amount);
+  nominated = true;
+}
+
+export circuit attest(amount: Uint<64>): [] {
+  assert(nominated && !finalized, "No pending nomination");
+  const secret = vendorSecret();
+  const key = disclose(derive(pad(32, "shieldbid:key"), secret));
+  const salt = derive(pad(32, "shieldbid:salt"), secret);
+  assert(commitments.member(key), "No sealed bid");
+  assert(!confirmed.member(key), "Bid already confirmed");
+  assert(commitments.lookup(key) == persistentCommit<Uint<64>>(amount, salt), "Invalid bid opening");
+  // A losing vendor proves the comparison without publishing its price.
+  if (key == candidate) {
+    assert(disclose(amount == candidateAmount), "Candidate price mismatch");
+  } else {
+    if (eligible.lookup(key) > eligible.lookup(candidate)) {
+      assert(disclose(amount >= candidateAmount), "Candidate is not the lowest eligible bid");
+    } else {
+      assert(disclose(amount > candidateAmount), "Candidate is not the lowest eligible bid");
+    }
+  }
+  confirmed.insert(key, true);
+  confirmationCount = (confirmationCount + 1) as Uint<64>;
+}
+
+export circuit finalize(): [] {
+  assert(nominated && !finalized, "No pending nomination");
+  assert(bidCount > 0 && confirmationCount == bidCount, "Awaiting bid confirmations");
+  assert(confirmed.member(candidate), "Candidate has not confirmed");
+  finalized = true;
+}

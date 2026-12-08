@@ -19,7 +19,7 @@ test('sealed submission, timed opening, deterministic award and sequential settl
  assert.ok(!JSON.stringify(publicView(t)).includes('4900000'));
  assert.throws(()=>apply(t,'release',{index:0},10002),/approval/);
  assert.throws(()=>apply(t,'approve',{index:1},10002),/order/);
- for(let index=0;index<3;index++){apply(t,'approve',{index},10002);apply(t,'release',{index},10002);}
+ assert.throws(()=>apply(t,'approve',{index:0},10002),/evidence/); for(let index=0;index<3;index++){apply(t,'evidence',{index,vendor:'B',description:'Site report',digest:nonce},10002);apply(t,'approve',{index},10002);apply(t,'release',{index},10002);}
  assert.equal(stage(t,10003),'completed');assert.equal(t.milestones.reduce((sum,m)=>sum+m.amount,0),4750000);
  assert.throws(()=>apply(t,'release',{index:2},10003),/active/);
 });

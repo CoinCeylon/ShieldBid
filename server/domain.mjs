@@ -54,18 +54,26 @@ export function apply(t, action, input={}, now=Date.now()) {
       t.milestones=[{name:'Mobilization',amount:first},{name:'Delivery',amount:second},{name:'Handover',amount:t.award.amount-first-second}].map(m=>({...m,approved:false,released:false}));
     }
     event(t,'Tender finalized',now,t.award?.commitment??'No valid opening');
+  } else if(action==='evidence'){
+    require(s==='awarded'&&t.award.vendor===input.vendor,'Only the awarded vendor can submit evidence.');
+    const m=t.milestones.find(m=>!m.released);
+    require(m&&t.milestones.indexOf(m)===input.index&&!m.approved,'Evidence is only accepted for the current unapproved milestone.');
+    require(text(input.description,500)&&hex(input.digest),'Provide an evidence description and SHA-256 digest.');
+    m.evidence={description:input.description,digest:input.digest};
+    event(t,'Milestone evidence submitted',now,input.digest);
   } else if(action==='approve'||action==='release'){
     require(s==='awarded','No active award.');
     const m=t.milestones.find(m=>!m.released);
     require(m&&t.milestones.indexOf(m)===input.index,'Milestones must be processed in order.');
     if(action==='approve'){
       require(!m.approved,'Milestone already approved.');
+      require(m.evidence,'Milestone evidence required.');
       m.approved=true;
     } else {
       require(m.approved,'Independent approval required.');
       m.released=true;
     }
-    event(t,action==='approve'?'Milestone approved':'Demo payment recorded',now,m.name);
+    event(t,action==='approve'?'Milestone approved':'Local settlement recorded',now,m.name);
   } else throw new Error('Unknown action.');
   return t;
 }

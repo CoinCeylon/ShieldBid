@@ -2,7 +2,10 @@ services:
   shieldbid:
     build: .
     ports:
-      - "127.0.0.1:4173:4173"
+      - "127.0.0.1:${SHIELDBID_PORT:-4173}:4173"
+    environment:
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+      AUTH_BOOTSTRAP_PASSWORD: "${AUTH_BOOTSTRAP_PASSWORD:-}"
     volumes:
       - shieldbid-data:/data
     restart: unless-stopped
@@ -11,5 +14,10 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+  midnight-proof:
+    image: midnightntwrk/proof-server:9.0.2
+    profiles: ["midnight"]
+    ports:
+      - "127.0.0.1:6300:6300"
 volumes:
   shieldbid-data:
