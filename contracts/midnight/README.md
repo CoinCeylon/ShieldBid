@@ -1,18 +1,16 @@
 # Midnight tender
 
-Compact 0.37.0, language 0.29.
+Compact 0.37.0, language 0.29, runtime 0.22.0.
 
-From the repository root run:
+From the repository root:
 
 ```sh
-compact compile --skip-zk contracts/midnight/tender.compact contracts/midnight/managed/tender
 compact compile contracts/midnight/tender.compact contracts/midnight/managed/tender
+npm run prepare:midnight
 ```
 
-Only the full compile generates proving keys. Compiler source verification passed; full key generation was blocked by a failure fetching official SRS parameters in WSL. Generated artifacts are not committed.
+Full compilation generated all five proving keys in development. Use the full compile for Preprod; --skip-zk is for source checks only. Generated browser proving assets are excluded from Git; runtime and verifier keys are committed. See [Preprod setup](../../docs/preprod.md) for installation and SRS troubleshooting.
 
-A deployment stores an issuer secret hash, maximum budget and deadline in immutable ledger state. The issuer registers opaque per-contract vendor keys. Each bidder derives its key and commitment salt from a high-entropy private secret and proves its price is within the budget. After the deadline an authorized nomination discloses one candidate price. Every registered commitment must prove its opening and comparison to that price; losing prices stay private. Equal bids use registration order. A noncooperative vendor or incorrect nomination prevents finalization. This is a fail-closed protocol, not a complete production auction.
+A deployment stores an issuer secret hash, budget, deadline and tender identifier. The issuer registers opaque bidder keys. Each bidder derives a key and commitment salt from a private secret and proves the price is within budget. After the deadline, the issuer nominates a candidate; every committed bidder proves the opening and comparison to that price. Only the candidate price is published on-chain. Equal bids use registration order.
 
-The wallet and contract call adapter is not implemented. Do not use local SHA-256 openings as Compact commitments. The bidder secret and issuer secret must be independently generated and retained privately by their respective owners. A trusted issuer checks real-world eligibility.
-
-See root README for remaining integration steps.
+The wallet adapter is in src/midnight-client.ts; server-side verification is in server/midnight.mjs. Retain encrypted private state and distinct issuer/bidder secrets. Never substitute local SHA-256 openings for Compact commitments. A trusted issuer checks qualifications outside the circuit. A noncooperative bidder or incorrect nomination can prevent finalization. Live Preprod deployment and the complete award lifecycle still need end-to-end verification.

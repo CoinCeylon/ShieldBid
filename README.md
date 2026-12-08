@@ -1,121 +1,134 @@
 # ShieldBid
 
-Confidential tender and milestone management for a single procurement authority. The local workspace supports authenticated vendors, sealed commitments, deterministic evaluation, milestone evidence and an audit trail. The repository also contains Cardano and Midnight contracts; the wallet-backed Preprod transaction routes are implemented and build-tested, but live transactions require network credentials and funded wallets. See PREPROD-DRAFT.md for setup and acceptance steps.
+Confidential tendering and milestone payments on Midnight and Cardano. Built for UniHack 2026.
 
-## Run the application
+[![Midnight](https://img.shields.io/badge/Midnight-Preprod-512D80)](https://midnight.network/)
+[![Cardano](https://img.shields.io/badge/Cardano-Preprod-0033AD)](https://cardano.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-24-339933)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 
-Requirements: Node.js 24, npm, Git. No wallet, API key, compiler or test tokens are needed for the local workflow.
+[Getting started](#getting-started) · [How it works](#how-it-works) · [Preprod setup](docs/preprod.md) · [Agent setup](AGENTS.md)
+
+## The problem
+
+When suppliers bid on a project, leaking prices before the deadline gives competing bidders an unfair advantage. After an award, the buyer and supplier also need an agreed record of completed work and released payments.
+
+ShieldBid separates confidential bidding from payment settlement. Midnight verifies bid constraints without publishing private bid prices; Cardano holds and releases test ADA for approved milestones.
+
+## How it works
+
+| Step | Participant | Action |
+| --- | --- | --- |
+| 1 | Authority | Publishes the scope, budget, eligibility criteria, deadlines and milestone schedule. |
+| 2 | Vendor | Submits qualification evidence and, once approved, a sealed bid. |
+| 3 | Authority and vendors | Open bids after the deadline, determine the lowest valid bid and finalize the award. |
+| 4 | Authority | Funds milestone escrow on Cardano Preprod. |
+| 5 | Winning vendor | Registers an evidence fingerprint for the next milestone. |
+| 6 | Verifier | Checks the work and evidence, then approves the milestone. |
+| 7 | Authority and verifier | Sign the release transaction; the vendor receives test ADA after confirmation. |
+| 8 | Auditor | Reviews the award, milestone records and available transaction references. |
+
+For example, a hospital could publish an LKR 12.5 million solar installation tender with delivery, installation and handover milestones allocated 40%, 40% and 20%. The LKR award describes the procurement value; test ADA demonstrates settlement separately.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["Authority / Vendor / Verifier / Auditor"] --> W["React workspace"]
+    W --> N["Node.js API"]
+    N --> D[("Local JSON records")]
+    W --> L["Wallets / local proof service"]
+    L --> M["Midnight Preprod"]
+    M --> I["Midnight indexer"]
+    I --> N
+    N --> C["Cardano Preprod provider"]
+    C --> E["Milestone escrow"]
+    L -. "Transaction signatures" .-> W
+```
+
+**Midnight:** Compact circuits register opaque bidder keys, check eligibility and budget constraints, and store commitments. Once bidding closes, the issuer nominates a candidate. Every committed bidder proves the candidate is no worse than their opening; registration order breaks ties. Only the candidate price is published on-chain.
+
+**Cardano:** An Aiken validator holds an ADA-only output for each milestone. Release requires distinct authority and verifier signatures and payment to the bound vendor key. The application verifies the Midnight award and records confirmed Cardano transactions. The validator does not independently read Midnight state.
+
+**Application:** The Node API manages accounts, qualifications, bid openings, evidence fingerprints and the local event log. The server learns revealed prices after the deadline; losing prices are omitted from public API views. Original evidence files are shared separately.
+
+## Getting started
+
+The local walkthrough requires no wallet, provider credentials or blockchain compiler.
+
+### Node.js
+
+Install Git and Node.js 24 with npm:
 
 ```sh
-npm ci
+git clone https://github.com/CoinCeylon/ShieldBid.git
+cd ShieldBid
+npm ci --ignore-scripts
 npm test
 npm run build
 npm start
 ```
 
-Open http://localhost:4173. On first startup the server creates an authority account (`admin`) and writes its generated password to `data/bootstrap.txt` unless `AUTH_BOOTSTRAP_PASSWORD` is provided. Read the file on your own machine, sign in, change the password and remove the bootstrap file. Create separate Vendor, Verifier and Auditor accounts in Accounts. No default password is committed.
+Open [http://localhost:4173](http://localhost:4173). Sign in as `admin` using the generated password in `data/bootstrap.txt`, or the initial password you supplied through `AUTH_BOOTSTRAP_PASSWORD`. Change the password and remove the bootstrap file after signing in.
 
-Use distinct browser profiles or sign out between roles. If upgrading from the unauthenticated prototype, use a new DATA_DIR for a fresh demonstration. Old prototype tenders lack authenticated ownership and must not be treated as verified records.
+### Docker Compose
 
-## Docker Compose
-
-Requires Docker Engine/Desktop with Compose. Build manually; no CI service is required.
+With Docker running, use the same checkout:
 
 ```sh
 docker compose up --build -d
 docker compose exec shieldbid cat /data/bootstrap.txt
 docker compose logs -f shieldbid
-docker compose down
 ```
 
-The app is bound to loopback on port 4173 (override with SHIELDBID_PORT). The named volume retains accounts and tender records across restarts. Do not use `down -v` unless intentionally deleting all records. If the Node server already uses port 4173, stop it before Compose or use a different host port.
+The default address is the same. The named volume persists accounts and tenders. Use `docker compose down` to stop without deleting data. Set `SHIELDBID_PORT` in `.env` if port 4173 is occupied. Container execution remains unverified; the Node route has been tested.
 
-The optional Midnight proving service runs on a bidder-controlled machine:
+### Evaluator walkthrough
 
-```sh
-docker compose --profile midnight up -d midnight-proof
+1. In **Accounts**, create two Vendor accounts, a Verifier and an Auditor.
+2. Publish a local walkthrough tender with enough time for qualification and bidding.
+3. Sign in as each vendor, submit evidence, obtain authority approval and place a bid. Retain each vendor's browser storage.
+4. After the deadline, reveal both bids, finalize the award and submit milestone evidence as the winner.
+5. As the verifier, check the evidence and approve it. Return to the authority to record a simulated release, then review the result as the auditor.
+
+For a quicker demonstration, load the [synthetic demo fixtures](docs/setup.md#demo-fixtures). For wallet-backed transactions, follow the [Preprod guide](docs/preprod.md).
+
+### Set up with a coding agent
+
+Give a terminal-enabled coding agent this repository and the following instruction:
+
+> Read AGENTS.md. Set up ShieldBid on this machine, run the checks, load the isolated demo fixtures and open the application. Leave existing data untouched. Report the URL and any steps requiring my wallet or provider credentials.
+
+The agent can install, configure, build and start the local workspace. Preprod requires human-controlled funded testnet wallets and transaction approvals.
+
+## Technology stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React 19, TypeScript, Vite 7 |
+| Server and storage | Node.js 24, JSON files |
+| Private bids | Midnight.js 6.0.0, Compact 0.37.0, runtime 0.22.0 |
+| Escrow | Cardano Plutus V3, Aiken 1.1.24, Mesh SDK 1.9.0 |
+| Packaging | Docker Compose |
+
+## Repository layout
+
+```text
+src/                  React workspace and wallet integrations
+server/               API, authentication, tender rules, chain adapters
+contracts/cardano/    Aiken validator and compiled blueprint
+contracts/midnight/   Compact source and generated runtime
+scripts/              Demo fixtures and Midnight artifact preparation
+test/                 Domain, HTTP, wallet and contract checks
+docs/                 Setup and Preprod deployment guides
 ```
 
-Configure Lace to use http://localhost:6300. The image is pinned to 9.0.2. Container execution has not been verified on the development machine because the Docker engine was stopped.
+## Verification and scope
 
-## Workflow
+The local procurement flow, production build, browser SDK import and 12 automated tests have passed. Both contracts have been compiled, including Midnight proving keys. Live Preprod deployment, escrow funding and release have not yet been verified end to end.
 
-1. Authority creates vendor, verifier and auditor accounts.
-2. Authority publishes a tender with a project scope, category, eligibility criteria, fixed budget, submission windows and a custom milestone allocation totaling 100%.
-3. Vendors submit registration details and an evidence fingerprint, then receive an eligibility decision from the authority before bidding. Qualified vendors submit browser-generated SHA-256 commitments; price and nonce stay in that browser until reveal.
-4. Vendors reveal their saved openings after the bid deadline. The authority finalizes when all have revealed or the reveal period expires. Lowest valid revealed bid wins; ties use commitment hash.
-5. Winning vendor registers a milestone document fingerprint. The original file stays with the vendor and must be shared separately with the verifier.
-6. Verifier compares the supplied evidence file to its registered SHA-256 fingerprint and reviews the work before approving the milestone. Authority records a simulated release. Milestones are processed in order.
-7. Auditor can inspect the award, milestones and local hash-linked event log.
+The application supports one procurement authority. The local audit log is hash-linked but can be rewritten by the host operator. Qualification relies on a trusted issuer, and every committed bidder must cooperate to finalize the award. Escrow has no refund or dispute path. Use synthetic records and testnet assets only.
 
-The wallet buttons request the connected Preprod addresses using CIP-30/CIP-142 (Cardano) and the Midnight DApp Connector API. In local walkthrough mode the sidebar connection does not submit or sign transactions. Preprod tenders use the dedicated contract and escrow controls. Cardano requires CIP-142 to distinguish Preprod from Preview. Connecting a wallet is not the same as authenticating an account.
+## License
 
-## Compile contracts locally
-
-Cardano: Aiken v1.1.24, Plutus V3, stdlib v4.0.0.
-
-```sh
-cd contracts/cardano
-aiken check
-aiken build
-```
-
-The generated blueprint is plutus.json. Each escrow input represents one milestone with an exact ADA amount. The validator requires distinct authority/verifier signatures, pays the designated vendor, and restricts transactions to one script input to prevent double satisfaction. It has no refund/dispute path; use test ADA only. The award identifier is metadata until the application verifies a Midnight award and binds it to the funding transaction.
-
-Midnight: Compact 0.37.0 (language 0.29, runtime 0.22.0), Linux/WSL. Follow the [official installation guide](https://docs.midnight.network/getting-started/installation) and pin the compiler:
-
-```sh
-compact update 0.37.0
-compact compile --skip-zk contracts/midnight/tender.compact contracts/midnight/managed/tender
-compact compile contracts/midnight/tender.compact contracts/midnight/managed/tender
-```
-
-The first command compiles without proving keys; the second full compile requires access to https://srs.midnight.network. Generated Midnight artifacts are excluded from Git. Do not deploy a skip-zk build.
-
-The Compact contract has one deployment per tender. The issuer registers opaque bidder keys before the deadline. Bids prove eligibility and budget constraints and store commitments. After closing, the issuer nominates one candidate and publishes the proposed price. Every committed bidder proves the candidate is no worse than their private opening (registration order breaks ties); only the candidate price is disclosed. Finalization requires all bidders to confirm. An incorrect nomination or a noncooperative bidder can block finalization; a cancellation/re-nomination protocol is needed before real tenders. A trusted issuer must check actual registration and qualifications outside the circuit.
-
-The local SHA-256 workflow and Compact persistent commitments are separate protocols. Local records are not on-chain proofs and must not be promoted into an on-chain award without verifying the actual chain state.
-
-## Testnet deployment prerequisites
-
-See [Midnight's network reference](https://docs.midnight.network/relnotes/network), [wallet funding](https://docs.midnight.network/guides/acquire-tokens), [Cardano faucet](https://docs.cardano.org/cardano-testnet/tools/faucet/) and [CIP-142](https://cips.cardano.org/cip/CIP-0142).
-
-- Cardano Preprod wallet(s) for the authority, independent verifier and recipient, with test ADA and suitable collateral.
-- Midnight Preprod wallet(s) with tNIGHT registered to generate tDUST.
-- Bidder-controlled proof server (9.0.2) and network-compatible Midnight.js 6.0.0 / Compact runtime 0.22.0.
-- Hosted Cardano Preprod provider and Midnight indexer/node endpoints; keep server credentials outside Git.
-- Compiled contract artifacts including Midnight proving/verifying keys.
-- Configure the current Preprod indexer and funded wallets, then perform the live acceptance procedure in PREPROD-DRAFT.md. The implementation has passed a local build and tests but has no verified live transaction yet.
-
-Never put wallet seeds, private keys or provider credentials in source, browser bundles or issue reports.
-
-## Deployment configuration
-
-Copy .env.example to .env for Compose interpolation. For direct Node startup, set environment variables in the shell (Node does not automatically load .env in the current start script).
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| HOST | 127.0.0.1 | Node listen address; Compose sets 0.0.0.0 inside its container |
-| PORT | 4173 | Node port |
-| SHIELDBID_PORT | 4173 | Compose host port |
-| DATA_DIR | data | Persistent account and tender directory |
-| AUTH_BOOTSTRAP_PASSWORD | generated | Optional first-start password, at least 12 characters |
-| COOKIE_SECURE | 0 | Set to 1 when served behind HTTPS |
-
-For a hosted deployment, use a Linux VPS with Docker Compose, a TLS reverse proxy preserving the Host header, secure cookies, access-restricted persistent storage, encrypted backups, and monitoring. Keep the proof server local to each bidder. The server uses one process with a single JSON writer; do not scale it to multiple replicas. Vercel static hosting alone is not sufficient for this persistent Node service.
-
-## Security and release status
-
-This is a testnet-oriented development project, not a production financial service. Passwords are scrypt-hashed, sessions are random and HttpOnly/SameSite, and actions are authorized on the server. Sessions are lost on restart. The authority controls local account enrollment. The local database is not tamper-proof and the operator can read revealed bid prices and rewrite data. Public API views omit losing prices, not vendor identities. Local browser openings are not encrypted; clearing storage destroys them. Use synthetic records. The document fingerprint is evidence of file identity, not proof of work quality.
-
-Before production: implement on-chain transactions and award verification, encrypted witness storage, independent credential issuance, recovery/dispute and cancellation rules, audit-log anchoring, account revocation/reset, organization isolation if multi-tenant, a security review, and live end-to-end verification. Mainnet and real funds are out of scope for the hackathon.
-
-## Third-party UI
-
-Status indicator adapted from [shadcnblocks/status](https://layro.dev/@shadcnblocks/status) v1.0.0, MIT. Native CSS adaptation avoids extra dependencies. See THIRD_PARTY_NOTICES.md.
-
-## Integration development checkpoint
-
-The local workflow on main is tested; Preprod transaction integration remains unfinished. The integration is gated by operator configuration; see PREPROD-DRAFT.md for the remaining live acceptance steps. Do not enable real payments.
-
-Compact 0.37.0 successfully compiled the tender-bound contract with all five proving keys. If WSL cannot download SRS files, download the official SRS files on the host, validate SHA-256 against the Midnight Foundation SRS catalog, and set MIDNIGHT_PP to their directory inside WSL before running the full compiler command. Generated artifacts remain outside source control.
+[Apache License 2.0](LICENSE). Third-party UI attribution is recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
