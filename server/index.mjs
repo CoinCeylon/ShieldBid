@@ -44,22 +44,22 @@ const server=createServer(async(req,res)=>{
     }
     const next=structuredClone(tenders);
     if(path==='/api/tenders'){
-     permit(actor,'Authority');const t=createTender(input);next.unshift(t);persist(next);return json(res,201,publicView(t));
+     permit(actor,'Authority');const t=createTender(input);next.unshift(t);persist(next);return json(res,201,publicView(t,Date.now(),actor));
     }
-    const match=path.match(/^\/api\/tenders\/([a-f0-9-]+)\/(commit|reveal|finalize|evidence|approve|release)$/);
+    const match=path.match(/^\/api\/tenders\/([a-f0-9-]+)\/(qualify|review|commit|reveal|finalize|evidence|approve|release)$/);
     if(match){
      const t=next.find(t=>t.id===match[1]);if(!t)reject(404,'Tender not found.');
      const action=match[2];
-     if(['commit','reveal','evidence'].includes(action)){
+     if(['qualify','commit','reveal','evidence'].includes(action)){
       permit(actor,'Vendor');input.vendor=actor.username;
      }else permit(actor,action==='approve'?'Verifier':'Authority');
-     apply(t,action,input);persist(next);return json(res,200,publicView(t));
+     apply(t,action,input);persist(next);return json(res,200,publicView(t,Date.now(),actor));
     }
    }
    if(!actor)reject(401,'Sign in required.');
    if(req.method==='GET'&&path==='/api/session')return json(res,200,actor);
    if(req.method==='GET'&&path==='/api/accounts'){permit(actor,'Authority');return json(res,200,auth.list());}
-   if(req.method==='GET'&&path==='/api/tenders')return json(res,200,tenders.map(t=>publicView(t)));
+   if(req.method==='GET'&&path==='/api/tenders')return json(res,200,tenders.map(t=>publicView(t,Date.now(),actor)));
    return json(res,404,{error:'Not found.'});
   }
   if(req.method!=='GET')return json(res,405,{error:'Method not allowed.'});

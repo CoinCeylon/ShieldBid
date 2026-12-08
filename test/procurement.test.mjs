@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createTender,apply,commitment,publicView,stage} from '../server/domain.mjs';
+const nonce='1'.repeat(64),digest='2'.repeat(64);
+const input={title:'Office fit-out',budget:5000000,bidSeconds:30,revealSeconds:30,description:'Fit out two floors',requirements:'Business registration and prior experience',category:'Construction',plan:[{name:'Site readiness',percent:25},{name:'Completion',percent:75}]};
+test('published eligibility gates bids, isolates evidence and allocates custom milestones',()=>{
+ const t=createTender(input,0);
+ const vendor='supplier-a',amount=4700001;
+ const hash=commitment(t.id,vendor,amount,nonce);
+ assert.throws(()=>apply(t,'commit',{vendor,commitment:hash},1),/Eligibility/);
+ apply(t,'qualify',{vendor,registration:'PV-1234',statement:'Qualified for construction',digest},2);
+ assert.throws(()=>apply(t,'commit',{vendor,commitment:hash},3),/Eligibility/);
+ assert.equal(publicView(t,3,{role:'Vendor',username:'supplier-b'}).qualifications.length,0);
+ assert.equal(publicView(t,3,{role:'Auditor',username:'audit'}).qualifications.length,0);
+ assert.equal(publicView(t,3,{role:'Authority',username:'admin'}).qualifications[0].registration,'PV-1234');
+ apply(t,'review',{vendor,decision:'rejected',reason:'Missing reference'},4);
+ apply(t,'qualify',{vendor,registration:'PV-1234',statement:'Reference supplied',digest},5);
+ apply(t,'review',{vendor,decision:'approved',reason:'Verified credentials'},6);
+ assert.throws(()=>apply(t,'review',{vendor,decision:'rejected',reason:'Changed mind'},7),/pending/);
+ apply(t,'commit',{vendor,commitment:hash},8);
+ assert.throws(()=>apply(t,'qualify',{vendor:'supplier-b',registration:'PV-2',statement:'Qualified',digest},30000),/closed/);
+ apply(t,'reveal',{vendor,amount,nonce},30001);
+ apply(t,'finalize',{},30002);
+ assert.deepEqual(t.milestones.map(m=>[m.name,m.amount]),[['Site readiness',1175000],['Completion',3525001]]);
+ assert.equal(t.milestones.reduce((sum,m)=>sum+m.amount,0),amount);
+ assert.equal(stage(t,30002),'awarded');
+});
+test('invalid schedules rejected, legacy tenders remain readable',()=>{
+ assert.throws(()=>createTender({...input,plan:[{name:'Start',percent:20}]},0),/100/);
+ assert.throws(()=>createTender({...input,plan:[{name:'Start',percent:50},{name:'start',percent:50}]},0),/distinct/);
+ assert.throws(()=>createTender({...input,budget:1},0),/too small/);
+ const t=createTender({...input,requirements:''},0);delete t.plan;delete t.qualifications;
+ assert.deepEqual(publicView(t).qualifications,[]);
+});

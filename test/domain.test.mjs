@@ -10,7 +10,7 @@ test('sealed submission, timed opening, deterministic award and sequential settl
  assert.ok(!JSON.stringify(publicView(t,1)).includes('4900000'));
  assert.throws(()=>apply(t,'reveal',{vendor:'A',amount:4900000,nonce},2),/window/);
  assert.throws(()=>apply(t,'commit',{vendor:'C',commitment:nonce},10000),/closed/);
- assert.throws(()=>apply(t,'reveal',{vendor:'A',amount:1,nonce},10001),/match/);
+ assert.throws(()=>apply(t,'reveal',{vendor:'A',amount:100,nonce},10001),/match/);
  apply(t,'reveal',{vendor:'A',amount:4900000,nonce},10001);
  assert.throws(()=>apply(t,'finalize',{},10001),/Wait/);
  apply(t,'reveal',{vendor:'B',amount:4750000,nonce:other},10001);

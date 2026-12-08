@@ -41,11 +41,11 @@ Configure Lace to use http://localhost:6300. The image is pinned to 9.0.2. Conta
 ## Workflow
 
 1. Authority creates vendor, verifier and auditor accounts.
-2. Authority publishes a tender with fixed budget and bidding/reveal windows.
-3. Vendors submit browser-generated SHA-256 commitments; price and nonce stay in that browser until reveal.
+2. Authority publishes a tender with a project scope, category, eligibility criteria, fixed budget, submission windows and a custom milestone allocation totaling 100%.
+3. Vendors submit registration details and an evidence fingerprint, then receive an eligibility decision from the authority before bidding. Qualified vendors submit browser-generated SHA-256 commitments; price and nonce stay in that browser until reveal.
 4. Vendors reveal their saved openings after the bid deadline. The authority finalizes when all have revealed or the reveal period expires. Lowest valid revealed bid wins; ties use commitment hash.
 5. Winning vendor registers a milestone document fingerprint. The original file stays with the vendor and must be shared separately with the verifier.
-6. Verifier reviews evidence and approves the milestone. Authority records a simulated release. Milestones are processed in order.
+6. Verifier compares the supplied evidence file to its registered SHA-256 fingerprint and reviews the work before approving the milestone. Authority records a simulated release. Milestones are processed in order.
 7. Auditor can inspect the award, milestones and local hash-linked event log.
 
 The wallet buttons request the connected Preprod addresses using CIP-30/CIP-142 (Cardano) and the Midnight DApp Connector API. They do not submit or sign transactions. Cardano requires CIP-142 to distinguish Preprod from Preview. Connecting a wallet is not the same as authenticating an account.
