@@ -113,3 +113,9 @@ Before production: implement on-chain transactions and award verification, encry
 ## Third-party UI
 
 Status indicator adapted from [shadcnblocks/status](https://layro.dev/@shadcnblocks/status) v1.0.0, MIT. Native CSS adaptation avoids extra dependencies. See THIRD_PARTY_NOTICES.md.
+
+## Integration development checkpoint
+
+The local workflow on main is tested; Preprod transaction integration remains unfinished. Draft code is preserved separately in the draft/preprod-integration branch (see PREPROD-DRAFT.md there); it is not a deployable release. Do not enable real payments.
+
+Compact 0.37.0 successfully compiled the tender-bound contract with all five proving keys. If WSL cannot download SRS files, download the official SRS files on the host, validate SHA-256 against the Midnight Foundation SRS catalog, and set MIDNIGHT_PP to their directory inside WSL before running the full compiler command. Generated artifacts remain outside source control.
