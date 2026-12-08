@@ -1,7 +1,7 @@
 import {useState,type FormEvent} from 'react';
 import type {Tender} from './procurement';
 import type {MidnightConfig,MidnightSession} from './midnight-client';
-type Props={tender:Tender;role:string;username:string;config:MidnightConfig|null;session:MidnightSession|null;setSession:(s:MidnightSession|null)=>void;busy:boolean;act:(name:string,payload?:object)=>Promise<unknown>;run:(fn:()=>Promise<void>)=>Promise<void>;api:<T>(path:string,input?:object)=>Promise<T>};
+type Props={tender:Tender;role:string;username:string;config:MidnightConfig|null;session:MidnightSession|null;setSession:(s:MidnightSession|null)=>void;busy:boolean;act:(name:string,payload?:object)=>Promise<unknown>;run:(fn:()=>Promise<unknown>)=>Promise<void>;api:<T>(path:string,input?:object)=>Promise<T>};
 export function ChainPanel({tender,role,username,config,session,setSession,busy,act,run,api}:Props){
  const [password,setPassword]=useState(''),[address,setAddress]=useState(''),[error,setError]=useState(''),[connecting,setConnecting]=useState(false);
  const chain=tender.chain;

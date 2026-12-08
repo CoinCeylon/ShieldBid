@@ -6,12 +6,12 @@ const challenges=new Map();
 const hex=(v,length)=>typeof v==='string'&&v.length===length&&/^[0-9a-f]+$/.test(v);
 const ensure=(value,message)=>{if(!value)throw new Error(message);};
 const sameRef=(a,b)=>a.txHash===b.txHash&&a.outputIndex===b.outputIndex;
-const adaOnly=(u,quantity)=>u.output.amount.length===1&&u.output.amount[0].unit==='lovelace'&&(quantity===undefined||u.output.amount[0].quantity===String(quantity));
+const adaOnly=(u,quantity)=>u.output.amount.length===1&&u.output.amount[0].unit==='lovelace'&&(quantity===undefined||String(u.output.amount[0].quantity)===String(quantity));
 const ready=()=>process.env.CARDANO_PREPROD==='1';
 export const cardanoEnabled=ready;
 let sdkPromise;
 async function sdk(){return sdkPromise??=import('@meshsdk/core');}
-async function provider(){ensure(ready(),'Cardano Preprod is not enabled.');const {KoiosProvider}=await sdk();return new KoiosProvider('preprod',process.env.CARDANO_KOIOS_TOKEN||'');}
+async function provider(){ensure(ready(),'Cardano Preprod is not enabled.');const {KoiosProvider,BlockfrostProvider}=await sdk();const token=process.env.CARDANO_BLOCKFROST_PROJECT_ID?.trim();if(token&&!token.startsWith('preprod'))throw new Error('Use a Cardano Preprod project ID.');return token?new BlockfrostProvider(token):new KoiosProvider('preprod',process.env.CARDANO_KOIOS_TOKEN||undefined);}
 function participants(t){
  const p=t.chain.cardano??={wallets:{},pending:null,funding:null,releases:[]};
  return p;
@@ -30,7 +30,7 @@ export async function issueChallenge(t,actor,rawAddress){
  const role=roleFor(t,actor);
  ensure(typeof rawAddress==='string'&&/^[0-9a-f]{58,250}$/.test(rawAddress)&&rawAddress.length%2===0,'Invalid wallet address.');
  const {core,deserializeAddress}=await sdk();
- const address=core.addressToBech32(rawAddress);
+ const address=core.Address.fromBytes(rawAddress).toBech32();
  ensure(address.startsWith('addr_test1'),'Only testnet payment addresses are accepted.');
  const {pubKeyHash}=deserializeAddress(address);
  ensure(hex(pubKeyHash,56),'A payment key address is required.');
@@ -45,9 +45,11 @@ export async function bindWallet(t,actor,signature){
  ensure(!p.pending&&!p.funding,'Wallets are immutable after escrow preparation.');
  const challenge=challenges.get(key);challenges.delete(key);
  ensure(challenge&&challenge.expires>Date.now(),'Request a fresh wallet challenge.');
- const {checkSignature}=await sdk();
+ const {checkSignature,core}=await sdk();
  ensure(signature&&typeof signature.key==='string'&&typeof signature.signature==='string','Invalid wallet signature.');
  ensure(await checkSignature(challenge.message,signature,challenge.address),'Wallet ownership proof failed.');
+ const publicKey=core.getPublicKeyFromCoseKey(signature.key);
+ ensure(core.blake2b.hash(Buffer.from(publicKey).toString('hex'),28)===challenge.pubKeyHash,'Use the payment key, not the stake key.');
  ensure(!Object.entries(p.wallets).some(([r,w])=>r!==role&&w.pubKeyHash===challenge.pubKeyHash),'Authority, verifier and recipient must have distinct payment keys.');
  ensure(!p.wallets[role]||p.wallets[role].username===actor.username,'This role is already assigned.');
  p.wallets[role]={username:actor.username,address:challenge.address,pubKeyHash:challenge.pubKeyHash};
@@ -67,18 +69,23 @@ function signer(t,actor){
  ensure(p.wallets[role]?.username===actor.username,'Bind the correct wallet first.');
  return role;
 }
+export function milestoneAmounts(t,ada){
+ ensure(Number.isSafeInteger(ada)&&ada>=3&&ada<=1000,'Enter 3–1000 total test ADA.');
+ const total=ada*1000000;let allocated=0;
+ const amounts=t.milestones.map((m,i)=>{const amount=i===t.milestones.length-1?total-allocated:Number(BigInt(total)*BigInt(m.amount)/BigInt(t.award.amount));allocated+=amount;return amount;});
+ ensure(amounts.every(a=>a>=3000000),'Each milestone needs at least 3 test ADA. Increase the total escrow amount.');return amounts;
+}
 export async function prepareFunding(t,actor,ada){
  ensure(actor.role==='Authority'&&signer(t,actor)==='Authority','Authority signature required.');
  const {m,address,p,datum}=await escrowData(t);
  ensure(!p.pending&&!p.funding,'An escrow transaction already exists.');
- ensure(Number.isSafeInteger(ada)&&ada>=3&&ada<=1000,'Enter 3–1000 test ADA per milestone.');
- const lovelace=ada*1000000,network=await provider(),auth=p.wallets.Authority;
+ const amounts=milestoneAmounts(t,ada),lovelace=ada*1000000,network=await provider(),auth=p.wallets.Authority;
  const utxos=await network.fetchAddressUTxOs(auth.address);
  ensure(utxos.length,'No spendable Preprod funds at the bound authority address.');
  const tx=new m.MeshTxBuilder({fetcher:network,evaluator:network});
- for(let i=0;i<t.milestones.length;i++)tx.txOut(address,[{unit:'lovelace',quantity:String(lovelace)}]).txOutInlineDatumValue(datum(i,lovelace));
- const unsigned=await tx.changeAddress(auth.address).selectUtxosFrom(utxos).complete();
- p.pending={kind:'fund',unsigned,hash:m.resolveTxHash(unsigned),roles:['Authority'],signatures:{},lovelace};
+ for(let i=0;i<t.milestones.length;i++)tx.txOut(address,[{unit:'lovelace',quantity:String(amounts[i])}]).txOutInlineDatumValue(datum(i,amounts[i]));
+ const unsigned=await tx.requiredSignerHash(auth.pubKeyHash).changeAddress(auth.address).selectUtxosFrom(utxos).complete();
+ p.pending={kind:'fund',unsigned,hash:m.resolveTxHash(unsigned),roles:['Authority'],signatures:{},lovelace,amounts};
 }
 export async function prepareRelease(t,actor){
  ensure(actor.role==='Authority'&&signer(t,actor)==='Authority','Authority signature required.');
@@ -86,10 +93,10 @@ export async function prepareRelease(t,actor){
  ensure(p.funding&&!p.pending,'Fund escrow and clear any pending transaction first.');
  const index=t.milestones.findIndex(x=>!x.released);
  ensure(index>=0&&t.milestones[index].approved,'The current milestone must be approved.');
- const ref=p.funding.outputs[index],network=await provider();
+ const ref=p.funding.outputs[index],lovelace=p.funding.amounts[index],network=await provider();
  const utxos=await network.fetchAddressUTxOs(address),locked=utxos.find(u=>sameRef(u.input,ref));
- ensure(locked&&adaOnly(locked,p.funding.lovelace)&&locked.output.plutusData,'Escrow output is missing or already spent.');
- ensure(m.core.deserializePlutusData(locked.output.plutusData).toCbor()===m.core.deserializePlutusData(m.serializeData(datum(index,p.funding.lovelace))).toCbor(),'Escrow datum does not match the award.');
+ ensure(locked&&adaOnly(locked,lovelace)&&locked.output.plutusData,'Escrow output is missing or already spent.');
+ ensure(m.core.deserializePlutusData(locked.output.plutusData).toCbor()===m.core.deserializePlutusData(m.serializeData(datum(index,lovelace))).toCbor(),'Escrow datum does not match the award.');
  const authority=p.wallets.Authority,verifier=p.wallets.Verifier,vendor=p.wallets.Vendor;
  const funds=await network.fetchAddressUTxOs(authority.address);
  const collateral=funds.find(u=>adaOnly(u)&&Number(u.output.amount[0].quantity)>=5000000);
@@ -97,8 +104,8 @@ export async function prepareRelease(t,actor){
  const fees=funds.filter(u=>!sameRef(u.input,collateral.input));
  ensure(fees.length,'A separate fee UTxO is required.');
  const tx=new m.MeshTxBuilder({fetcher:network,evaluator:network});
- const unsigned=await tx.spendingPlutusScriptV3().txIn(ref.txHash,ref.outputIndex,locked.output.amount,address).txInScript(code).txInInlineDatumPresent().txInRedeemerValue(m.mConStr0([])).txInCollateral(collateral.input.txHash,collateral.input.outputIndex,collateral.output.amount,authority.address).requiredSignerHash(authority.pubKeyHash).requiredSignerHash(verifier.pubKeyHash).txOut(vendor.address,[{unit:'lovelace',quantity:String(p.funding.lovelace)}]).changeAddress(authority.address).selectUtxosFrom(fees).complete();
- p.pending={kind:'release',index,unsigned,hash:m.resolveTxHash(unsigned),roles:['Authority','Verifier'],signatures:{},lovelace:p.funding.lovelace};
+ const unsigned=await tx.spendingPlutusScriptV3().txIn(ref.txHash,ref.outputIndex,locked.output.amount,address).txInScript(code).txInInlineDatumPresent().txInRedeemerValue(m.mConStr0([])).txInCollateral(collateral.input.txHash,collateral.input.outputIndex,collateral.output.amount,authority.address).requiredSignerHash(authority.pubKeyHash).requiredSignerHash(verifier.pubKeyHash).txOut(vendor.address,[{unit:'lovelace',quantity:String(lovelace)}]).changeAddress(authority.address).selectUtxosFrom(fees).complete();
+ p.pending={kind:'release',index,unsigned,hash:m.resolveTxHash(unsigned),roles:['Authority','Verifier'],signatures:{},lovelace};
 }
 export function unsignedFor(t,actor){
  const role=signer(t,actor),pending=participants(t).pending;
@@ -113,7 +120,7 @@ export async function recordWitness(t,actor,witness){
  const vkeys=core.TransactionWitnessSet.fromCbor(witness).vkeys()?.values()??[];
  const valid=vkeys.some(v=>{
   const [key,signature]=v.toCore();
-  if(core.resolveEd25519KeyHash(key)!==p.wallets[role].pubKeyHash)return false;
+  if(core.blake2b.hash(key,28)!==p.wallets[role].pubKeyHash)return false;
   const publicKey=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(key,'hex')]),format:'der',type:'spki'});
   return verify(null,Buffer.from(pending.hash,'hex'),publicKey,Buffer.from(signature,'hex'));
  });
@@ -143,12 +150,12 @@ export async function confirmPending(t,actor){
  if(pending.kind==='fund'){
   const refs=[];
   for(let index=0;index<t.milestones.length;index++){
-   const expected=m.core.deserializePlutusData(m.serializeData(datum(index,pending.lovelace))).toCbor();
-   const matching=outputs.filter(u=>u.output.address===address&&adaOnly(u,pending.lovelace)&&u.output.plutusData&&m.core.deserializePlutusData(u.output.plutusData).toCbor()===expected);
+   const expected=m.core.deserializePlutusData(m.serializeData(datum(index,pending.amounts[index]))).toCbor();
+   const matching=outputs.filter(u=>u.output.address===address&&adaOnly(u,pending.amounts[index])&&u.output.plutusData&&m.core.deserializePlutusData(u.output.plutusData).toCbor()===expected);
    ensure(matching.length===1,'Confirmed transaction does not fund every exact milestone datum.');
-   refs.push(matching[0].input);
+   refs.push({txHash:pending.hash,outputIndex:matching[0].input.outputIndex});
   }
-  p.funding={hash:pending.hash,lovelace:pending.lovelace,outputs:refs};
+  p.funding={hash:pending.hash,lovelace:pending.lovelace,amounts:pending.amounts,outputs:refs};
  }else{
   ensure(outputs.some(u=>u.output.address===p.wallets.Vendor.address&&Number(u.output.amount.find(a=>a.unit==='lovelace')?.quantity)>=pending.lovelace),'Confirmed payout does not match the awarded recipient.');
   apply(t,'release',{index:pending.index});

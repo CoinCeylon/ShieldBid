@@ -13,7 +13,10 @@ type BidOpening={vendor:string;amount:number;nonce:string};
 type State={issuer:Uint8Array;vendor:Uint8Array;opening?:BidOpening};
 type Circuit='register'|'placeBid'|'nominate'|'attest'|'finalize';
 const witnesses:Witnesses<State>={issuerSecret:({privateState})=>[privateState,privateState.issuer],vendorSecret:({privateState})=>[privateState,privateState.vendor]};
-const compiledContract=CompiledContract.make('ShieldBidTender',Contract<State>).pipe(CompiledContract.withWitnesses(witnesses),CompiledContract.withCompiledFileAssets('/midnight'));
+const binding=CompiledContract.make<Contract<State>,State>('ShieldBidTender',Contract<State>);
+const witnessed=CompiledContract.withWitnesses(binding,witnesses);
+type RemainingAssets=typeof witnessed extends CompiledContract.CompiledContract<Contract<State>,State,infer R>?R:never;
+const compiledContract=CompiledContract.withCompiledFileAssets<Contract<State>,State,RemainingAssets>(witnessed,'/midnight');
 const fresh=():State=>({issuer:crypto.getRandomValues(new Uint8Array(32)),vendor:crypto.getRandomValues(new Uint8Array(32))});
 const bytes=(s:string)=>{if(!/^[0-9a-f]{64}$/i.test(s))throw new Error('Invalid 32-byte key.');return Uint8Array.from(s.match(/../g)??[],v=>parseInt(v,16));};
 const hex=(b:Uint8Array)=>Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');
@@ -31,7 +34,7 @@ export async function createMidnightSession(config:MidnightConfig,password:strin
  const {walletProvider,midnightProvider}=await dappConnectorWalletProviders(api);
  const zkConfigProvider=new FetchZkConfigProvider<Circuit>(new URL('/midnight/',location.origin).href.replace(/\/$/,''),{expectedManifestHash:config.manifestHash});
  const privateStateProvider=levelPrivateStateProvider<string,State>({privateStoragePasswordProvider:()=>password,accountId:String(await walletProvider.getCoinPublicKey()),midnightDbName:'shieldbid-'+username});
- const providers=createMidnightProviders({privateStateProvider,publicDataProvider:indexerPublicDataProvider({queryURL:config.queryURL,subscriptionURL:config.subscriptionURL}),zkConfigProvider,proofProvider:await dappConnectorProofProvider(api,zkConfigProvider,CostModel.initialCostModel()),walletProvider,midnightProvider,config:{networkId:'preprod',ttlSeconds:3600}});
+ const providers=createMidnightProviders({privateStateProvider,publicDataProvider:indexerPublicDataProvider({queryURL:new URL(config.queryURL,location.origin).href,subscriptionURL:new URL(config.subscriptionURL,location.origin.replace(/^http/,'ws')).href}),zkConfigProvider,proofProvider:await dappConnectorProofProvider(api,zkConfigProvider,CostModel.initialCostModel()),walletProvider,midnightProvider,config:{networkId:'preprod',ttlSeconds:3600}});
  const privateStateId='tender';
  async function state(address:string,create=false){
   const scoped=privateStateProvider.forContract(address);

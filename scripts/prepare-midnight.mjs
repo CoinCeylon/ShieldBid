@@ -1,0 +1,12 @@
+import {cpSync,existsSync,mkdirSync,readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+const source=resolve('contracts/midnight/managed/tender');
+const manifest=resolve(source,'compiler/contract-manifest.json');
+if(!existsSync(manifest))throw new Error('Run the full Compact compiler first.');
+for(const c of ['register','placeBid','nominate','attest','finalize'])for(const file of ['keys/'+c+'.prover','keys/'+c+'.verifier','zkir/'+c+'.bzkir'])if(!existsSync(resolve(source,file)))throw new Error('Missing artifact '+file);
+const runtime=resolve('contracts/midnight/runtime');mkdirSync(resolve(runtime,'keys'),{recursive:true});
+for(const file of ['index.js','index.d.ts'])cpSync(resolve(source,'contract',file),resolve(runtime,file));
+for(const c of ['register','placeBid','nominate','attest','finalize'])cpSync(resolve(source,'keys',c+'.verifier'),resolve(runtime,'keys',c+'.verifier'));
+const publicDir=resolve('public/midnight');mkdirSync(publicDir,{recursive:true});
+for(const dir of ['compiler','keys','zkir'])cpSync(resolve(source,dir),resolve(publicDir,dir),{recursive:true});
+console.log('Full Compact artifacts prepared for the browser and server.');

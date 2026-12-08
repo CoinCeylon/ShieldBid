@@ -4,6 +4,9 @@ import {resolve,extname,sep} from 'node:path';
 import {createTender,apply,publicView} from './domain.mjs';
 import {createAuth} from './auth.mjs';
 import {midnightConfig,readVerifiedMidnight,verifyMidnightOpening,chooseCandidate} from './midnight.mjs';
+import {indexerConfigured,indexerHttp,installIndexerWs} from './indexer-proxy.mjs';
+import {cardanoEnabled,issueChallenge,bindWallet,prepareFunding,prepareRelease,unsignedFor,recordWitness,submitPending,confirmPending} from './cardano.mjs';
+let mutation=Promise.resolve();
 
 const data=resolve(process.env.DATA_DIR||'data'),dist=resolve('dist');
 mkdirSync(data,{recursive:true});
@@ -15,21 +18,24 @@ function persist(next){
  renameSync(file+'.tmp',file);tenders=next;
 }
 const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));};
+const redact=message=>[process.env.MIDNIGHT_BLOCKFROST_PROJECT_ID,process.env.CARDANO_BLOCKFROST_PROJECT_ID,process.env.CARDANO_KOIOS_TOKEN].filter(Boolean).reduce((s,secret)=>s.replaceAll(secret,'[redacted]').replaceAll(encodeURIComponent(secret),'[redacted]'),message);
 const reject=(status,message)=>{throw Object.assign(new Error(message),{status});};
 function permit(actor,role){if(actor.role!==role)reject(403,'You do not have permission for this action.');}
 async function body(req){
- let result='';for await(const chunk of req){result+=chunk;if(result.length>16384)reject(413,'Request too large.');}
+ let result='';for await(const chunk of req){result+=chunk;if(result.length>65536)reject(413,'Request too large.');}
  const v=JSON.parse(result);
  if(!v||typeof v!=='object'||Array.isArray(v))reject(400,'Invalid request.');
  return v;
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.wasm':'application/wasm','.json':'application/json'};
 const server=createServer(async(req,res)=>{
+ let unlock;
  try{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path==='/api/health'&&req.method==='GET')return json(res,200,{ok:true,mode:'local-prototype'});
   if(path.startsWith('/api/')){
    const actor=auth.current(req);
+   if(path==='/api/midnight/indexer'&&req.method==='POST'){if(!actor)reject(401,'Sign in required.');if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)reject(403,'Origin rejected.');if(!indexerConfigured())reject(503,'Indexer not configured.');return await indexerHttp(req,res);}
    if(req.method==='POST'){
     if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)reject(403,'Origin rejected.');
     if(!req.headers['content-type']?.startsWith('application/json'))reject(415,'JSON required.');
@@ -43,9 +49,25 @@ const server=createServer(async(req,res)=>{
      if(input.role==='Authority')reject(403,'Only the initial authority account is supported.');
      return json(res,201,auth.add(input));
     }
+    const previous=mutation;mutation=new Promise(resolve=>{unlock=resolve;});await previous;
     const next=structuredClone(tenders);
+    const cardanoMatch=path.match(/^\/api\/tenders\/([a-f0-9-]+)\/cardano\/(challenge|bind|fund|release|unsigned|sign|submit|confirm)$/);
+    if(cardanoMatch){
+     if(!cardanoEnabled())reject(503,'Cardano Preprod is not enabled.');
+     const t=next.find(t=>t.id===cardanoMatch[1]);if(!t?.chain?.state?.finalized||!t.award)reject(409,'A verified Midnight award is required.');
+     const op=cardanoMatch[2];
+     if(op==='challenge')return json(res,200,await issueChallenge(t,actor,input.address));
+     if(op==='unsigned')return json(res,200,unsignedFor(t,actor));
+     if(op==='bind')await bindWallet(t,actor,input.signature);
+     if(op==='fund')await prepareFunding(t,actor,input.ada);
+     if(op==='release')await prepareRelease(t,actor);
+     if(op==='sign')await recordWitness(t,actor,input.witness);
+     if(op==='submit')await submitPending(t,actor);
+     if(op==='confirm')await confirmPending(t,actor);
+     persist(next);return json(res,200,publicView(t,Date.now(),actor));
+    }
     if(path==='/api/tenders'){
-     permit(actor,'Authority');if(input.mode==='preprod'&&(!midnightConfig()||!input.requirements?.trim()))reject(400,'Preprod requires configured Midnight services and eligibility criteria.');const t=createTender(input);next.unshift(t);persist(next);return json(res,201,publicView(t,Date.now(),actor));
+     permit(actor,'Authority');if(input.mode==='preprod'&&(!midnightConfig()||!cardanoEnabled()||!input.requirements?.trim()))reject(400,'Preprod requires configured Midnight services and eligibility criteria.');const t=createTender(input);next.unshift(t);persist(next);return json(res,201,publicView(t,Date.now(),actor));
     }
     const chainMatch=path.match(/^\/api\/tenders\/([a-f0-9-]+)\/(attach-midnight|sync-midnight|nominee)$/);
     if(chainMatch){
@@ -86,12 +108,15 @@ const server=createServer(async(req,res)=>{
       }else if(action==='finalize'){
        const state=await readVerifiedMidnight(t),winner=chooseCandidate(t,state);
        if(!state.finalized||state.candidate!==winner.key||state.candidateAmount!==winner.amount)reject(409,'Finalize the verified Midnight award first.');t.chain.state=state;
+      }else if(action==='approve'){
+       if(!t.chain.cardano?.funding||t.chain.cardano.wallets.Verifier?.username!==actor.username)reject(403,'Only the assigned verifier may approve funded milestones.');
       }else if(action==='release')reject(409,'A verified Cardano escrow release is required for a Preprod tender.');
      }
      apply(t,action,input);persist(next);return json(res,200,publicView(t,Date.now(),actor));
     }
    }
    if(!actor)reject(401,'Sign in required.');
+   if(req.method==='GET'&&path==='/api/cardano/config')return json(res,200,{enabled:cardanoEnabled()});
    if(req.method==='GET'&&path==='/api/midnight/config')return json(res,200,midnightConfig());
    if(req.method==='GET'&&path==='/api/session')return json(res,200,actor);
    if(req.method==='GET'&&path==='/api/accounts'){permit(actor,'Authority');return json(res,200,auth.list());}
@@ -101,9 +126,10 @@ const server=createServer(async(req,res)=>{
   if(req.method!=='GET')return json(res,405,{error:'Method not allowed.'});
   const target=resolve(dist,'.'+decodeURIComponent(path==='/'?'/index.html':path));
   if(!target.startsWith(dist+sep)||!existsSync(target)||!statSync(target).isFile())return json(res,404,{error:'Run npm run build first, or check the URL.'});
-  const config=midnightConfig();const connections=config?' '+new URL(config.queryURL).origin+' '+new URL(config.subscriptionURL).origin:'';
+  const connections='';
   res.writeHead(200,{'Content-Type':types[extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"+connections+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
   createReadStream(target).pipe(res);
- }catch(error){json(res,error.status||400,{error:error instanceof Error?error.message:'Request failed.'});}
+ }catch(error){json(res,error.status||400,{error:error instanceof Error?redact(error.message):'Request failed.'});}finally{unlock?.();}
 });
+installIndexerWs(server,auth);
 server.listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1',()=>console.log('ShieldBid listening on port '+server.address().port));

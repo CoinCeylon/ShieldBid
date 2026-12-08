@@ -4,8 +4,9 @@ export type Stage='open'|'reveal'|'evaluation'|'awarded'|'completed'|'closed';
 export type PlanItem={name:string;percent:number};
 export type Qualification={vendor:string;registration:string;statement:string;digest:string;chainKey?:string;status:'pending'|'approved'|'rejected';reason?:string};
 export type ChainState={address:string;issuer:string;registered:Record<string,number>;commitments:Record<string,string>;confirmed:string[];nominated:boolean;candidate:string;candidateAmount:number;finalized:boolean};
+type CardanoState={wallets:Record<string,{username:string;address:string;pubKeyHash:string}>;funding:{hash:string;lovelace:number}|null;releases:{index:number;hash:string;lovelace:number}[];pending:{kind:'fund'|'release';index?:number;hash:string;roles:string[];signed:string[];submitted:boolean;lovelace:number}|null};
 export type Tender={
- chain?:{address:string|null;state:ChainState|null}|null;
+ chain?:{address:string|null;state:ChainState|null;cardano?:CardanoState}|null;
  id:string;title:string;budget:number;deadline:number;revealUntil:number;stage:Stage;
  description?:string;requirements?:string;category?:string;plan?:PlanItem[];minimumBid?:number;qualifications:Qualification[];
  bids:{vendor:string;commitment:string;opened:boolean;chainKey?:string;chainCommitment?:string}[];

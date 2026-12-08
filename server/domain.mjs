@@ -113,12 +113,15 @@ export function apply(t, action, input={}, now=Date.now()) {
       require(m.approved,'Independent approval required.');
       m.released=true;
     }
-    event(t,action==='approve'?'Milestone approved':'Local settlement recorded',now,m.name);
+    event(t,action==='approve'?'Milestone approved':t.chain?'Cardano settlement confirmed':'Local settlement recorded',now,m.name);
   } else throw new Error('Unknown action.');
   return t;
 }
 export function publicView(t,now=Date.now(),actor=null){
   const canReview=actor?.role==='Authority';
   const qualifications=(t.qualifications??[]).filter(q=>canReview||q.vendor===actor?.username);
-  return {...t,qualifications,minimumBid:minimumBid(t),stage:stage(t,now),bids:t.bids.map(b=>({vendor:b.vendor,commitment:b.commitment,opened:!!b.reveal,...(b.chainKey?{chainKey:b.chainKey,chainCommitment:b.chainCommitment}:{})}))};
+  const c=t.chain?.cardano;
+  const cardano=c?{wallets:c.wallets,funding:c.funding,releases:c.releases,pending:c.pending?{kind:c.pending.kind,index:c.pending.index,hash:c.pending.hash,roles:c.pending.roles,signed:Object.keys(c.pending.signatures),submitted:!!c.pending.submitted,lovelace:c.pending.lovelace}:null}:undefined;
+  const chain=t.chain?{...t.chain,cardano}:t.chain;
+  return {...t,chain,qualifications,minimumBid:minimumBid(t),stage:stage(t,now),bids:t.bids.map(b=>({vendor:b.vendor,commitment:b.commitment,opened:!!b.reveal,...(b.chainKey?{chainKey:b.chainKey,chainCommitment:b.chainCommitment}:{})}))};
 }

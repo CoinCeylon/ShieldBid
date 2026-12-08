@@ -1,6 +1,6 @@
 # ShieldBid
 
-Confidential tender and milestone management for a single procurement authority. The local workspace supports authenticated vendors, sealed commitments, deterministic evaluation, milestone evidence and an audit trail. The repository also contains Cardano and Midnight contracts; live contract transactions are not wired into the workspace yet.
+Confidential tender and milestone management for a single procurement authority. The local workspace supports authenticated vendors, sealed commitments, deterministic evaluation, milestone evidence and an audit trail. The repository also contains Cardano and Midnight contracts; the wallet-backed Preprod transaction routes are implemented and build-tested, but live transactions require network credentials and funded wallets. See PREPROD-DRAFT.md for setup and acceptance steps.
 
 ## Run the application
 
@@ -48,7 +48,7 @@ Configure Lace to use http://localhost:6300. The image is pinned to 9.0.2. Conta
 6. Verifier compares the supplied evidence file to its registered SHA-256 fingerprint and reviews the work before approving the milestone. Authority records a simulated release. Milestones are processed in order.
 7. Auditor can inspect the award, milestones and local hash-linked event log.
 
-The wallet buttons request the connected Preprod addresses using CIP-30/CIP-142 (Cardano) and the Midnight DApp Connector API. They do not submit or sign transactions. Cardano requires CIP-142 to distinguish Preprod from Preview. Connecting a wallet is not the same as authenticating an account.
+The wallet buttons request the connected Preprod addresses using CIP-30/CIP-142 (Cardano) and the Midnight DApp Connector API. In local walkthrough mode the sidebar connection does not submit or sign transactions. Preprod tenders use the dedicated contract and escrow controls. Cardano requires CIP-142 to distinguish Preprod from Preview. Connecting a wallet is not the same as authenticating an account.
 
 ## Compile contracts locally
 
@@ -85,7 +85,7 @@ See [Midnight's network reference](https://docs.midnight.network/relnotes/networ
 - Bidder-controlled proof server (9.0.2) and network-compatible Midnight.js 6.0.0 / Compact runtime 0.22.0.
 - Hosted Cardano Preprod provider and Midnight indexer/node endpoints; keep server credentials outside Git.
 - Compiled contract artifacts including Midnight proving/verifying keys.
-- Implement and verify actual transaction construction/submission, encrypted per-wallet witness storage, finalized award observation, authenticated cross-chain award binding, and payment confirmation/reconciliation. These are not completed by the current version.
+- Configure the current Preprod indexer and funded wallets, then perform the live acceptance procedure in PREPROD-DRAFT.md. The implementation has passed a local build and tests but has no verified live transaction yet.
 
 Never put wallet seeds, private keys or provider credentials in source, browser bundles or issue reports.
 
@@ -116,6 +116,6 @@ Status indicator adapted from [shadcnblocks/status](https://layro.dev/@shadcnblo
 
 ## Integration development checkpoint
 
-The local workflow on main is tested; Preprod transaction integration remains unfinished. Draft code is preserved separately in the draft/preprod-integration branch (see PREPROD-DRAFT.md there); it is not a deployable release. Do not enable real payments.
+The local workflow on main is tested; Preprod transaction integration remains unfinished. The integration is gated by operator configuration; see PREPROD-DRAFT.md for the remaining live acceptance steps. Do not enable real payments.
 
 Compact 0.37.0 successfully compiled the tender-bound contract with all five proving keys. If WSL cannot download SRS files, download the official SRS files on the host, validate SHA-256 against the Midnight Foundation SRS catalog, and set MIDNIGHT_PP to their directory inside WSL before running the full compiler command. Generated artifacts remain outside source control.

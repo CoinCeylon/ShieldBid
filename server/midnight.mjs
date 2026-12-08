@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {existsSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {indexerConfigured,indexerUrls} from './indexer-proxy.mjs';
 
 const runtime=resolve('contracts/midnight/runtime');
 const keys=['register','placeBid','nominate','attest','finalize'];
@@ -9,13 +10,10 @@ const tag=t=>createHash('sha256').update('shieldbid:tender:'+t.id).digest('hex')
 const asHex=bytes=>Buffer.from(bytes).toString('hex');
 
 export function midnightConfig(){
- const queryURL=process.env.MIDNIGHT_INDEXER_URL;
- const subscriptionURL=process.env.MIDNIGHT_INDEXER_WS;
+
  const artifacts=resolve('dist/midnight/compiler/contract-manifest.json');
- if(!queryURL||!subscriptionURL||!existsSync(artifacts))return null;
- const http=new URL(queryURL),ws=new URL(subscriptionURL);
- if(http.protocol!=='https:'||ws.protocol!=='wss:'||http.username||http.password||ws.username||ws.password)throw new Error('Configure trusted public HTTPS/WSS Midnight Preprod indexer endpoints.');
- return {queryURL,subscriptionURL,manifestHash:createHash('sha256').update(readFileSync(artifacts)).digest('hex')};
+ if(!indexerConfigured()||!existsSync(artifacts))return null;
+ return {queryURL:'/api/midnight/indexer',subscriptionURL:'/api/midnight/ws',manifestHash:createHash('sha256').update(readFileSync(artifacts)).digest('hex')};
 }
 export async function readVerifiedMidnight(t,address=t.chain?.address){
  if(!hex(address))throw new Error('Invalid Midnight contract address.');
@@ -27,7 +25,7 @@ export async function readVerifiedMidnight(t,address=t.chain?.address){
   import('@midnight-ntwrk/compact-runtime'),
   import('../contracts/midnight/runtime/index.js')
  ]);
- const provider=indexerPublicDataProvider({queryURL:config.queryURL,subscriptionURL:config.subscriptionURL});
+ const provider=indexerPublicDataProvider(indexerUrls());
  const read=await provider.queryContractState(address);
  if(!read||read.contractState.era!=='v9')throw new Error('No matching Ledger 9 contract on the configured network.');
  await verifyContractState(keys.map(k=>[k,new Uint8Array(readFileSync(resolve(runtime,'keys',k+'.verifier')))]),read.contractState,address);
