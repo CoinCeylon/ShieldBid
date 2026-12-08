@@ -41,7 +41,7 @@ export function createTender(input, now=Date.now()) {
   require(integer(budget,1,1_000_000_000),'Budget must be a positive whole LKR amount.');
   require(integer(bidSeconds,10,604800)&&integer(revealSeconds,10,604800),'Deadlines must be 10–604800 seconds.');
   require(budget>=Math.max(...plan.map(m=>Math.ceil(100/m.percent))),'Budget is too small for the milestone plan.');
-  const t={id:randomUUID(),title,budget,description,requirements,category,plan,qualifications:[],createdAt:now,deadline:now+bidSeconds*1000,revealUntil:now+(bidSeconds+revealSeconds)*1000,bids:[],award:null,finalized:false,milestones:[],audit:[]};
+  const t={id:randomUUID(),title,budget,description,requirements,category,plan,qualifications:[],chain:input.mode==='preprod'?{address:null,state:null}:null,createdAt:now,deadline:now+bidSeconds*1000,revealUntil:now+(bidSeconds+revealSeconds)*1000,bids:[],award:null,finalized:false,milestones:[],audit:[]};
   event(t,'Tender published',now,'Lowest valid revealed bid; ties resolved by commitment hash.');
   return t;
 }
@@ -52,7 +52,7 @@ export function apply(t, action, input={}, now=Date.now()) {
     require(text(input.vendor)&&text(input.registration,120)&&text(input.statement,500)&&hex(input.digest),'Provide registration details, a qualification statement and an evidence fingerprint.');
     const existing=eligibility(t,input.vendor);
     require(!existing||existing.status==='rejected','Qualification already submitted.');
-    const entry={vendor:input.vendor,registration:input.registration,statement:input.statement,digest:input.digest,status:'pending'};
+    const entry={vendor:input.vendor,registration:input.registration,statement:input.statement,digest:input.digest,status:'pending',...(input.chainKey?{chainKey:input.chainKey}:{})};
     t.qualifications=(t.qualifications??[]).filter(q=>q.vendor!==input.vendor);
     t.qualifications.push(entry);
     event(t,'Eligibility application submitted',now,input.vendor);
@@ -69,7 +69,7 @@ export function apply(t, action, input={}, now=Date.now()) {
     require(text(input.vendor)&&hex(input.commitment),'Invalid vendor or commitment.');
     require(!t.requirements||eligibility(t,input.vendor)?.status==='approved','Eligibility approval required.');
     require(!t.bids.some(b=>b.vendor===input.vendor),'Vendor already submitted.');
-    t.bids.push({vendor:input.vendor,commitment:input.commitment,reveal:null});
+    t.bids.push({vendor:input.vendor,commitment:input.commitment,reveal:null,...(input.chainKey?{chainKey:input.chainKey,chainCommitment:input.chainCommitment,chainOrder:input.chainOrder}:{})});
     event(t,'Bid sealed',now,input.commitment);
   } else if(action==='reveal'){
     require(s==='reveal','Not in the reveal window.');
@@ -81,7 +81,7 @@ export function apply(t, action, input={}, now=Date.now()) {
     event(t,'Bid opening verified',now,b.commitment);
   } else if(action==='finalize'){
     require(s==='evaluation'||(s==='reveal'&&t.bids.length>0&&t.bids.every(b=>b.reveal)),'Wait until all bids open or the reveal window ends.');
-    const winner=t.bids.filter(b=>b.reveal).sort((a,b)=>a.reveal.amount-b.reveal.amount||a.commitment.localeCompare(b.commitment))[0];
+    const winner=t.bids.filter(b=>b.reveal).sort((a,b)=>a.reveal.amount-b.reveal.amount||(t.chain? a.chainOrder-b.chainOrder:a.commitment.localeCompare(b.commitment)))[0];
     t.finalized=true;
     if(winner){
       t.award={vendor:winner.vendor,amount:winner.reveal.amount,commitment:winner.commitment};
@@ -120,5 +120,5 @@ export function apply(t, action, input={}, now=Date.now()) {
 export function publicView(t,now=Date.now(),actor=null){
   const canReview=actor?.role==='Authority';
   const qualifications=(t.qualifications??[]).filter(q=>canReview||q.vendor===actor?.username);
-  return {...t,qualifications,minimumBid:minimumBid(t),stage:stage(t,now),bids:t.bids.map(b=>({vendor:b.vendor,commitment:b.commitment,opened:!!b.reveal}))};
+  return {...t,qualifications,minimumBid:minimumBid(t),stage:stage(t,now),bids:t.bids.map(b=>({vendor:b.vendor,commitment:b.commitment,opened:!!b.reveal,...(b.chainKey?{chainKey:b.chainKey,chainCommitment:b.chainCommitment}:{})}))};
 }

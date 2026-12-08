@@ -2,11 +2,13 @@ import {useState,type FormEvent} from 'react';
 
 export type Stage='open'|'reveal'|'evaluation'|'awarded'|'completed'|'closed';
 export type PlanItem={name:string;percent:number};
-export type Qualification={vendor:string;registration:string;statement:string;digest:string;status:'pending'|'approved'|'rejected';reason?:string};
+export type Qualification={vendor:string;registration:string;statement:string;digest:string;chainKey?:string;status:'pending'|'approved'|'rejected';reason?:string};
+export type ChainState={address:string;issuer:string;registered:Record<string,number>;commitments:Record<string,string>;confirmed:string[];nominated:boolean;candidate:string;candidateAmount:number;finalized:boolean};
 export type Tender={
+ chain?:{address:string|null;state:ChainState|null}|null;
  id:string;title:string;budget:number;deadline:number;revealUntil:number;stage:Stage;
  description?:string;requirements?:string;category?:string;plan?:PlanItem[];minimumBid?:number;qualifications:Qualification[];
- bids:{vendor:string;commitment:string;opened:boolean}[];
+ bids:{vendor:string;commitment:string;opened:boolean;chainKey?:string;chainCommitment?:string}[];
  award:{vendor:string;amount:number;commitment:string}|null;
  milestones:{name:string;amount:number;approved:boolean;released:boolean;evidence?:{description:string;digest:string}}[];
  audit:{at:number;action:string;detail:string;hash:string}[];
@@ -17,20 +19,20 @@ export const currency=(n:number)=>'LKR '+n.toLocaleString('en-LK');
 export const hex=(a:ArrayBuffer|Uint8Array)=>Array.from(a instanceof Uint8Array?a:new Uint8Array(a),b=>b.toString(16).padStart(2,'0')).join('');
 export const date=(n:number)=>new Date(n).toLocaleString();
 
-export function TenderForm({busy,onPublish}:{busy:boolean;onPublish:(input:object)=>Promise<void>}){
+export function TenderForm({busy,onPublish,chainAvailable}:{busy:boolean;onPublish:(input:object)=>Promise<void>;chainAvailable:boolean}){
  const [plan,setPlan]=useState<PlanItem[]>(initialPlan),[timing,setTiming]=useState('standard');
  const total=plan.reduce((sum,m)=>sum+m.percent,0);
  function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault();const f=new FormData(e.currentTarget);
   const unit=timing==='demo'?1:3600;
-  void onPublish({title:String(f.get('title')).trim(),description:String(f.get('description')).trim(),requirements:String(f.get('requirements')).trim(),category:f.get('category'),budget:Number(f.get('budget')),bidSeconds:Number(f.get('bidWindow'))*unit,revealSeconds:Number(f.get('revealWindow'))*unit,plan:plan.map(m=>({...m,name:m.name.trim()}))});
+  void onPublish({title:String(f.get('title')).trim(),description:String(f.get('description')).trim(),requirements:String(f.get('requirements')).trim(),category:f.get('category'),mode:f.get('mode')??'local',budget:Number(f.get('budget')),bidSeconds:Number(f.get('bidWindow'))*unit,revealSeconds:Number(f.get('revealWindow'))*unit,plan:plan.map(m=>({...m,name:m.name.trim()}))});
  }
  return <form className="panel form publish-form" onSubmit={submit}>
   <div><h2>Publish a tender</h2><p className="muted">Set the scope, eligibility and payment schedule before accepting sealed bids.</p></div>
   <div className="fields two"><label>Project title<input name="title" required maxLength={120} placeholder="Commercial office construction"/></label><label>Category<select name="category"><option>Construction</option><option>IT & software</option><option>Goods & supplies</option><option>Professional services</option><option>General</option></select></label></div>
   <label>Scope of work<textarea name="description" rows={4} required maxLength={2000} placeholder="Deliverables, location and project expectations"/></label>
   <label>Eligibility requirements<textarea name="requirements" rows={3} required maxLength={1500} placeholder="Business registration, relevant licences, qualifications and experience"/></label>
-  <label>Maximum budget (LKR)<input name="budget" type="number" min="1" max="1000000000" defaultValue="5000000" required/></label>
+  <label>Settlement network<select name="mode"><option value="local">Local walkthrough</option>{chainAvailable&&<option value="preprod">Midnight + Cardano Preprod</option>}</select></label><label>Maximum budget (LKR)<input name="budget" type="number" min="1" max="1000000000" defaultValue="5000000" required/></label>
   <fieldset><legend>Submission schedule</legend><label>Timing<select value={timing} onChange={e=>setTiming(e.target.value)}><option value="standard">Standard (hours)</option><option value="demo">Quick walkthrough (seconds)</option></select></label>
    <div className="fields two" key={timing}><label>Bidding window ({timing==='demo'?'seconds':'hours'})<input name="bidWindow" type="number" min={timing==='demo'?10:1} max={timing==='demo'?604800:168} defaultValue={timing==='demo'?120:72} required/></label><label>Reveal window ({timing==='demo'?'seconds':'hours'})<input name="revealWindow" type="number" min={timing==='demo'?10:1} max={timing==='demo'?604800:168} defaultValue={timing==='demo'?120:24} required/></label></div></fieldset>
   <fieldset><legend>Contract milestones</legend><p className="muted">Percentages apply to the final awarded price, not the maximum budget.</p>

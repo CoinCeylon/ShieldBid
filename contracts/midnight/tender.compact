@@ -5,6 +5,7 @@ import CompactStandardLibrary;
 export sealed ledger issuer: Bytes<32>;
 export sealed ledger budget: Uint<64>;
 export sealed ledger deadline: Uint<64>;
+export sealed ledger tenderTag: Bytes<32>;
 
 export ledger eligible: Map<Bytes<32>, Uint<64>>;
 export ledger commitments: Map<Bytes<32>, Bytes<32>>;
@@ -20,12 +21,29 @@ export ledger finalized: Boolean;
 witness issuerSecret(): Bytes<32>;
 witness vendorSecret(): Bytes<32>;
 
-constructor(issuerHash: Bytes<32>, maxBudget: Uint<64>, closesAt: Uint<64>) {
+constructor(issuerHash: Bytes<32>, maxBudget: Uint<64>, closesAt: Uint<64>, tag: Bytes<32>) {
   assert(maxBudget > 0, "Budget must be positive");
   assert(closesAt > 0, "Deadline must be positive");
   issuer = disclose(issuerHash);
   budget = disclose(maxBudget);
   deadline = disclose(closesAt);
+  tenderTag = disclose(tag);
+}
+
+export pure circuit issuerKey(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Bytes<32>>(secret);
+}
+
+export pure circuit bidderKey(address: Bytes<32>, secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<3, Bytes<32>>>([pad(32, "shieldbid:key"), address, secret]);
+}
+
+export pure circuit bidderSalt(address: Bytes<32>, secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<3, Bytes<32>>>([pad(32, "shieldbid:salt"), address, secret]);
+}
+
+export pure circuit openingCommitment(amount: Uint<64>, salt: Bytes<32>): Bytes<32> {
+  return persistentCommit<Uint<64>>(amount, salt);
 }
 
 circuit authorizeIssuer(): [] {
