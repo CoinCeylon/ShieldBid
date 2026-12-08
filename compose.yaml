@@ -1,0 +1,15 @@
+services:
+  shieldbid:
+    build: .
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - shieldbid-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  shieldbid-data:
